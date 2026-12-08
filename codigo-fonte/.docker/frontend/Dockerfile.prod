@@ -1,0 +1,47 @@
+# ─────────────────────────────────────────────
+# Frontend — Prod (multi-stage)
+# Stage 1: builder  — bun install + bun run build
+# Stage 2: runner   — serve SSR (porta 13714)
+# ─────────────────────────────────────────────
+
+# ════════════════════════════════════════════
+# Stage 1 — builder
+# ════════════════════════════════════════════
+# ─────────────────────────────────────────────
+# Frontend — Prod (multi-stage)
+# Versão fixada por digest — mesma do Dockerfile.dev
+# ─────────────────────────────────────────────
+ARG BUN_VERSION=1.3.11
+
+FROM oven/bun:latest@sha256:0733e50325078969732ebe3b15ce4c4be5082f18c4ac1a0f0ca4839c2e4e42a7 AS builder
+
+WORKDIR /app
+
+COPY package.json bun.lock* ./
+RUN bun install --frozen-lockfile
+
+COPY . .
+
+RUN bun run build
+
+# ════════════════════════════════════════════
+# Stage 2 — runner
+# ════════════════════════════════════════════
+FROM oven/bun:latest@sha256:0733e50325078969732ebe3b15ce4c4be5082f18c4ac1a0f0ca4839c2e4e42a7 AS runner
+
+LABEL stage="prod"
+
+WORKDIR /app
+
+COPY package.json bun.lock* ./
+RUN bun install --production --frozen-lockfile
+
+COPY --from=builder /app/bootstrap/ssr ./bootstrap/ssr
+COPY --from=builder /app/public ./public
+
+# oven/bun já tem usuário 'bun' com uid=1000
+USER bun
+
+EXPOSE 13714
+
+CMD ["bun", "run", "start"]

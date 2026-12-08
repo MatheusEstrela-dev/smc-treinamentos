@@ -1,0 +1,82 @@
+erDiagram
+    %% ==========================================
+    %% 1. CORE ORGANIZACIONAL (TENANT MASTER)
+    %% ==========================================
+    EMPRESAS ||--o{ UNIDADES_SEO : "possui"
+    EMPRESAS ||--o{ LOCALIZACOES : "localizavel (Polimorfico)"
+    EMPRESAS ||--o{ AUDITORIA_LOG : "contexto_global"
+    
+    %% ==========================================
+    %% 2. ESTRUTURA DE UNIDADE (ESCOPO DO GESTOR)
+    %% ==========================================
+    UNIDADES_SEO ||--o{ USUARIOS : "aloca"
+    UNIDADES_SEO ||--o{ LOCALIZACOES : "localizavel (Polimorfico)"
+
+    %% ==========================================
+    %% 3. HIERARQUIA E ACESSO (PERFIS)
+    %% ==========================================
+    PERFIS ||--o{ USUARIOS : "define_nivel_acesso"
+    USUARIOS ||--o{ LANCAMENTOS : "responsavel"
+
+    %% ==========================================
+    %% DEFINIÇÃO DAS TABELAS (ENTIDADES)
+    %% ==========================================
+
+    EMPRESAS {
+        uuid id PK "UUID v7 (Base Poliformica)"
+        string codigo_estabelecimento UK "CNPJ ou ID Interno"
+        string nome_estabelecimento
+        jsonb configs_polimorficas "Dicionario de Regras/Temas"
+        timestamp created_at
+    }
+
+    UNIDADES_SEO {
+        uuid id PK
+        uuid empresa_id FK "Relaciona com Empresas"
+        string nome_unidade "Ex: Diretoria CCN"
+        string codigo_unidade UK "Ex: 71322"
+    }
+
+    PERFIS {
+        uuid id PK
+        string nome "Admin | Gestor | Funcionario"
+        integer nivel_hierarquico "1 | 2 | 3"
+        jsonb permissoes "Configuracoes de ACL"
+    }
+
+    USUARIOS {
+        uuid id PK "Codigo Pessoal"
+        uuid unidades_seo_id FK "Limite de visao do Gestor"
+        uuid perfil_id FK
+        string nome
+        string email UK "Default NULL"
+        string password "Tipo Primitivo: String (Hash Argon2)"
+        string cargo "Ex: Engenheiro"
+    }
+
+    LOCALIZACOES {
+        uuid id PK
+        uuid localizavel_id "ID (Empresa ou Unidade)"
+        string localizavel_type "Model (App\\Models\\Empresa...)"
+        string cod_localizacao "Codigo do Local"
+        point coordenadas "GIS/ArcGIS"
+    }
+
+    AUDITORIA_LOG {
+        uuid id PK
+        uuid empresa_id FK "Tenant ID"
+        uuid user_id "ID do autor da acao"
+        string event "INSERT | UPDATE | DELETE"
+        string update_by "Nome/Login de quem atualizou"
+        string delete_by "Nome/Login de quem deletou"
+        timestamp created_at "Particionado por mes"
+    }
+
+    LANCAMENTOS {
+        uuid id PK
+        uuid usuario_id FK
+        string tipo "CURSO | MENTORIA | TREINAMENTO"
+        enum status "PENDENTE | APROVADO | REJEITADO"
+        jsonb metadados "Atributos Dinamicos"
+        timestamp data_realizacao
+    }tipo primitivo passwordtipo primitivo password

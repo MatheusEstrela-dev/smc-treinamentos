@@ -1,0 +1,17 @@
+node_modules/
+vendor/
+.git/
+storage/logs/
+storage/app/public/
+bootstrap/cache/
+.env*
+*.dump
+backups/
+docs/
+storage/debugbar/
+storage/framework/cache/
+storage/framework/sessions/
+storage/framework/views/
+tests/
+.phpunit.result.cache
+public/hot

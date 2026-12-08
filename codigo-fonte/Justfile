@@ -1,0 +1,320 @@
+# ─────────────────────────────────────────────
+# Justfile — SMC Plataforma de Controle de Treinamentos
+# Requer: just, docker, docker compose
+# ─────────────────────────────────────────────
+
+set dotenv-load := true
+set shell := ["bash", "-cu"]
+
+DC_DEV  := "docker compose --env-file .env -f .docker/docker-compose.dev.yml"
+DC_PROD := "docker compose --env-file .env.prod -f .docker/docker-compose.prod.yml"
+
+# ════════════════════════════════════════════
+# Dev — Ciclo básico
+# ════════════════════════════════════════════
+
+# Sobe todos os serviços (dev)
+up:
+    @echo ">>> Subindo ambiente dev..."
+    {{ DC_DEV }} up -d
+    @sleep 5
+    @just health
+
+# Para todos os serviços (dev)
+down:
+    @echo ">>> Parando serviços..."
+    {{ DC_DEV }} down
+
+# Para e sobe novamente
+restart:
+    @just down
+    @just up
+
+# ════════════════════════════════════════════
+# Build
+# ════════════════════════════════════════════
+
+# Build das imagens dev
+build:
+    {{ DC_DEV }} build
+
+# Build das imagens prod (multi-stage, sem cache)
+build-prod:
+    @echo ">>> Build prod (sem cache)..."
+    {{ DC_PROD }} build --no-cache
+
+# ════════════════════════════════════════════
+# Logs
+# ════════════════════════════════════════════
+
+# Logs de todos os serviços (ou de um específico: just logs laravel)
+logs service="":
+    #!/usr/bin/env bash
+    if [ -z "{{ service }}" ]; then
+        {{ DC_DEV }} logs -f
+    else
+        {{ DC_DEV }} logs -f {{ service }}
+    fi
+
+# ════════════════════════════════════════════
+# Health
+# ════════════════════════════════════════════
+
+# Verifica saúde de todos os serviços
+health:
+    @echo "--- Health Check ---"
+    @printf "Laravel (80):          "; curl -sf http://localhost/up > /dev/null && echo "OK" || echo "FAIL"
+    @printf "Bun SSR (13714):       "; curl -sf http://localhost:13714  > /dev/null && echo "OK" || echo "FAIL"
+    @printf "Postgres (5432):       "; {{ DC_DEV }} exec -T postgres pg_isready -U "${DB_USERNAME}" -d "${DB_DATABASE}" > /dev/null 2>&1 && echo "OK" || echo "FAIL"
+    @printf "DragonflyDB (6379):    "; {{ DC_DEV }} exec -T dragonfly redis-cli ping > /dev/null 2>&1 && echo "OK" || echo "FAIL"
+
+# ════════════════════════════════════════════
+# Shell
+# ════════════════════════════════════════════
+
+# Abre shell no container especificado (backend | frontend | db | cache)
+shell target:
+    #!/usr/bin/env bash
+    case "{{ target }}" in
+        backend)  {{ DC_DEV }} exec laravel bash ;;
+        frontend) {{ DC_DEV }} exec bun-ssr sh ;;  # serviço "bun-ssr", container "smc-frontend-dev"
+        db)       {{ DC_DEV }} exec postgres psql -U "${DB_USERNAME}" -d "${DB_DATABASE}" ;;
+        cache)    {{ DC_DEV }} exec dragonfly redis-cli ;;
+        *)
+            echo "Uso: just shell backend|frontend|db|cache"
+            exit 1
+            ;;
+    esac
+
+# ════════════════════════════════════════════
+# Laravel Artisan
+# ════════════════════════════════════════════
+
+# Executa qualquer comando artisan: just artisan "route:list"
+artisan cmd:
+    {{ DC_DEV }} exec laravel php artisan {{ cmd }}
+
+# ════════════════════════════════════════════
+# Migrations & Seed
+# ════════════════════════════════════════════
+
+# Roda as migrations
+migrate:
+    {{ DC_DEV }} exec laravel php artisan migrate --force
+
+# Reverte a última migration
+migrate-rollback:
+    {{ DC_DEV }} exec laravel php artisan migrate:rollback
+
+# Popula o banco com dados de seed
+seed:
+    {{ DC_DEV }} exec laravel php artisan db:seed
+
+# ════════════════════════════════════════════
+# Auth — JWT + RBAC
+# ════════════════════════════════════════════
+
+# Gera o JWT_SECRET e escreve no .env
+jwt-secret:
+    @echo ">>> Gerando JWT_SECRET..."
+    {{ DC_DEV }} exec laravel php artisan jwt:secret --force
+    @echo ">>> Lembre de copiar o valor para .env.prod antes do deploy."
+
+# Aplica a migration de perfil + tabelas de roles (idempotente com --force)
+migrate-auth:
+    @echo ">>> Aplicando migrations de auth..."
+    {{ DC_DEV }} exec laravel php artisan migrate --path=database/migrations/2026_03_19_000000_add_perfil_to_users_table.php --force
+
+# Cria os roles Spatie (admin / gestor / colaborador) sem recriar usuários
+seed-roles:
+    @echo ">>> Seeding roles (admin, gestor, colaborador)..."
+    {{ DC_DEV }} exec laravel php artisan db:seed --class=RolesSeeder
+
+# Setup completo de auth: migrate → seed-roles → jwt-secret
+auth-setup: migrate-auth seed-roles jwt-secret
+    @echo ">>> Auth configurado. Usuário admin: admin@smc.local"
+
+# Testa apenas a suíte de Auth
+test-auth:
+    {{ DC_DEV }} exec laravel php artisan test --filter=Auth --parallel
+
+# Inspeciona a blacklist no DragonflyDB (lista todas as chaves jwt_blacklist:*)
+blacklist-list:
+    @echo ">>> Tokens revogados na blacklist:"
+    {{ DC_DEV }} exec dragonfly redis-cli KEYS "jwt_blacklist:*"
+
+# Remove todos os tokens da blacklist (útil em dev/reset)
+blacklist-clear:
+    #!/usr/bin/env bash
+    echo ">>> Limpando blacklist de tokens..."
+    KEYS=$({{ DC_DEV }} exec -T dragonfly redis-cli KEYS "jwt_blacklist:*")
+    if [ -z "$KEYS" ]; then
+        echo "Nenhum token na blacklist."
+    else
+        echo "$KEYS" | xargs {{ DC_DEV }} exec -T dragonfly redis-cli DEL
+        echo ">>> Blacklist limpa."
+    fi
+
+# ════════════════════════════════════════════
+# Testes
+# ════════════════════════════════════════════
+
+# Roda a suíte de testes Laravel (paralelo)
+test:
+    {{ DC_DEV }} exec laravel php artisan test --parallel
+
+# ════════════════════════════════════════════
+# Cache
+# ════════════════════════════════════════════
+
+# Limpa caches de config/rota/view do Laravel
+clear-cache:
+    @echo ">>> Limpando caches Laravel..."
+    {{ DC_DEV }} exec laravel php artisan cache:clear
+    {{ DC_DEV }} exec laravel php artisan config:clear
+    {{ DC_DEV }} exec laravel php artisan route:clear
+    {{ DC_DEV }} exec laravel php artisan view:clear
+    @echo ">>> Caches limpos."
+
+# ════════════════════════════════════════════
+# Observabilidade (Telescope · Debugbar · Log Viewer)
+# ════════════════════════════════════════════
+
+# Abre o Telescope no browser (painel de requests, queries, exceptions...)
+telescope:
+    @echo ">>> Telescope: http://localhost/telescope"
+    @xdg-open http://localhost/telescope 2>/dev/null || open http://localhost/telescope 2>/dev/null || true
+
+# Abre o Log Viewer no browser (leitura dos arquivos .log)
+log-viewer:
+    @echo ">>> Log Viewer: http://localhost/log-viewer"
+    @xdg-open http://localhost/log-viewer 2>/dev/null || open http://localhost/log-viewer 2>/dev/null || true
+
+# Limpa todas as entradas do Telescope no banco
+telescope-clear:
+    @echo ">>> Limpando entradas do Telescope..."
+    {{ DC_DEV }} exec laravel php artisan telescope:clear
+    @echo ">>> Telescope limpo."
+
+# Habilita/desabilita gravação do Telescope em runtime
+telescope-pause:
+    @echo ">>> Pausando Telescope..."
+    {{ DC_DEV }} exec laravel php artisan telescope:pause
+telescope-resume:
+    @echo ">>> Resumindo Telescope..."
+    {{ DC_DEV }} exec laravel php artisan telescope:resume
+
+# Limpa arquivos de storage do Debugbar (armazenados em storage/debugbar/)
+debugbar-clear:
+    @echo ">>> Limpando storage do Debugbar..."
+    {{ DC_DEV }} exec laravel rm -rf storage/debugbar/*
+    @echo ">>> Debugbar storage limpo."
+
+# ════════════════════════════════════════════
+# Backup & Restore
+# ════════════════════════════════════════════
+
+# Cria dump do banco (formato custom pg_dump)
+backup:
+    #!/usr/bin/env bash
+    mkdir -p backups
+    FILE="backups/backup-$(date +%Y%m%d_%H%M%S).dump"
+    echo ">>> Criando backup em $FILE..."
+    {{ DC_DEV }} exec -T postgres \
+        pg_dump -U "${DB_USERNAME}" -d "${DB_DATABASE}" -F c > "$FILE"
+    echo ">>> Backup salvo: $FILE"
+
+# Restaura a partir de um arquivo dump: just restore backups/backup-xxx.dump
+restore file:
+    @echo ">>> Restaurando {{ file }}..."
+    {{ DC_DEV }} exec -T postgres \
+        pg_restore -U "${DB_USERNAME}" -d "${DB_DATABASE}" --clean < "{{ file }}"
+    @echo ">>> Restore concluído."
+
+# ════════════════════════════════════════════
+# Limpeza
+# ════════════════════════════════════════════
+
+# Remove containers e imagens não utilizadas (mantém volumes)
+clean:
+    @echo ">>> Removendo recursos Docker não utilizados..."
+    docker system prune -f
+
+# Remove TUDO incluindo volumes (CUIDADO: apaga dados do banco)
+clean-deep:
+    @echo "!!! ATENÇÃO: isso apaga todos os volumes (banco, cache)."
+    @read -r -p "Tem certeza? [s/N] " ans; [ "$$ans" = "s" ] || exit 1
+    {{ DC_DEV }} down -v --remove-orphans
+    docker system prune -f
+
+# ════════════════════════════════════════════
+# Produção
+# ════════════════════════════════════════════
+
+# Build + deploy em produção
+deploy-prod: build-prod
+    @echo ">>> Subindo ambiente prod..."
+    {{ DC_PROD }} up -d
+
+# ════════════════════════════════════════════
+# Segurança
+# ════════════════════════════════════════════
+
+# Escaneia imagens Docker em busca de CVEs (requer Trivy)
+sec-scan:
+    #!/usr/bin/env bash
+    which trivy > /dev/null 2>&1 || { echo "Instale Trivy: https://github.com/aquasecurity/trivy"; exit 1; }
+    echo ">>> Escaneando imagens com Trivy..."
+    trivy image codigo-fonte-laravel  --severity HIGH,CRITICAL
+    trivy image codigo-fonte-bun-ssr  --severity HIGH,CRITICAL
+
+# Audita dependências PHP (composer audit)
+sec-audit-php:
+    @echo ">>> Auditando dependências PHP..."
+    {{ DC_DEV }} exec laravel composer audit
+
+# Audita dependências JS (bun audit)
+sec-audit-js:
+    @echo ">>> Auditando dependências JS..."
+    {{ DC_DEV }} exec bun-ssr bun audit
+
+# Escaneia segredos no código (requer gitleaks)
+sec-secrets:
+    #!/usr/bin/env bash
+    which gitleaks > /dev/null 2>&1 || { echo "Instale gitleaks: https://github.com/gitleaks/gitleaks"; exit 1; }
+    echo ">>> Procurando segredos expostos no código..."
+    gitleaks detect --source . --verbose
+
+# Gera certificados mTLS para comunicação interna
+sec-certs:
+    @echo ">>> Gerando certificados mTLS..."
+    bash .docker/scripts/gen-certs.sh
+
+# Verifica configurações de segurança dos containers ativos
+sec-status:
+    @echo ">>> Status de segurança dos containers..."
+    @echo ""
+    @echo "=== Usuários não-root ==="
+    @{{ DC_DEV }} exec -T laravel  id 2>/dev/null || true
+    @{{ DC_DEV }} exec -T bun-ssr  id 2>/dev/null || true
+    @echo ""
+    @echo "=== Capabilities (laravel) ==="
+    @{{ DC_DEV }} exec -T laravel cat /proc/1/status | grep Cap || true
+    @echo ""
+    @echo "=== Processos root nos containers ==="
+    @docker ps -q | xargs -I{} docker exec {} ps aux 2>/dev/null | grep "^root" | head -10 || true
+
+# Verifica audit log do banco
+sec-audit-log:
+    @echo ">>> Últimas 20 entradas do audit_log..."
+    {{ DC_DEV }} exec -T postgres \
+        psql -U "${DB_USERNAME}" -d "${DB_DATABASE}" \
+        -c "SELECT table_name, operation, changed_by, changed_at FROM audit_log ORDER BY changed_at DESC LIMIT 20;"
+
+# ════════════════════════════════════════════
+# Help
+# ════════════════════════════════════════════
+
+# Lista todos os comandos disponíveis
+help:
+    @just --list --unsorted

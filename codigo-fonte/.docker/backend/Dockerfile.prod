@@ -1,0 +1,123 @@
+# ─────────────────────────────────────────────
+# Backend — Prod (multi-stage)
+# Stage 0: frontend-builder — bun install + bun run build
+# Stage 1: builder          — composer + JIT warmup
+# Stage 2: runner           — FrankenPHP + Octane worker mode
+# ─────────────────────────────────────────────
+
+# ════════════════════════════════════════════
+# Stage 0 — frontend builder (gera public/build/)
+# ════════════════════════════════════════════
+FROM oven/bun:latest@sha256:0733e50325078969732ebe3b15ce4c4be5082f18c4ac1a0f0ca4839c2e4e42a7 AS frontend-builder
+
+WORKDIR /app
+COPY package.json bun.lock* ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun run build
+
+# ════════════════════════════════════════════
+# Stage 1 — builder
+# ════════════════════════════════════════════
+FROM dunglas/frankenphp:1-php8.5-alpine@sha256:bce2ce370c730586458b897c1f195a891b04b0e2c9d80b03d291257ad6e8abe7 AS builder
+
+LABEL stage="builder" \
+      php.version="8.5" \
+      maintainer="SMC Team"
+
+# ─── IPC: install-php-extensions ──────────────
+ADD https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
+RUN chmod +x /usr/local/bin/install-php-extensions \
+    && install-php-extensions pdo_pgsql bcmath pcntl redis
+
+# ─── OPcache + JIT (prod: sem validate_timestamps) ──
+RUN { \
+    echo 'opcache.enable=1'; \
+    echo 'opcache.enable_cli=1'; \
+    echo 'opcache.jit=tracing'; \
+    echo 'opcache.jit_buffer_size=64M'; \
+    echo 'opcache.memory_consumption=256'; \
+    echo 'opcache.max_accelerated_files=50000'; \
+    echo 'opcache.validate_timestamps=0'; \
+} >> /usr/local/etc/php/conf.d/opcache.ini
+
+# ─── Composer ──────────────────────────────────
+COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+
+# ─── Security: usuário não-root (uid=1000) ─────
+RUN addgroup -g 1000 smc && \
+    adduser -D -u 1000 -G smc smc
+
+WORKDIR /app
+
+COPY composer.json composer.lock ./
+RUN composer install \
+    --no-dev \
+    --no-interaction \
+    --prefer-dist \
+    --no-scripts \
+    --no-autoloader
+
+COPY . /app/
+COPY --from=frontend-builder /app/public/build /app/public/build
+
+RUN mkdir -p bootstrap/cache \
+    && composer dump-autoload --optimize \
+    && php artisan package:discover --ansi
+
+# ─── frankenphp-worker.php ─────────────────────
+# Garante que o worker file existe na imagem (imutável).
+# octane:start também copia automaticamente em runtime,
+# mas ter na imagem garante comportamento determinístico.
+RUN cp vendor/laravel/octane/src/Commands/stubs/frankenphp-worker.php public/frankenphp-worker.php
+
+RUN mkdir -p storage/logs storage/app \
+        storage/framework/cache \
+        storage/framework/sessions \
+        storage/framework/views \
+    && chmod -R 775 storage bootstrap/cache
+
+# ─── JIT warmup ───────────────────────────────
+RUN php -d opcache.enable_cli=1 \
+    -r "require 'vendor/autoload.php'; for (\$i=0; \$i<500; \$i++) { require 'bootstrap/app.php'; }"
+
+# ════════════════════════════════════════════
+# Stage 2 — runner
+# ════════════════════════════════════════════
+FROM dunglas/frankenphp:1-php8.5-alpine@sha256:bce2ce370c730586458b897c1f195a891b04b0e2c9d80b03d291257ad6e8abe7 AS runner
+
+LABEL stage="prod" \
+      php.version="8.5" \
+      maintainer="SMC Team"
+
+WORKDIR /app
+
+# ─── Security: usuário não-root ────────────────
+RUN addgroup -g 1000 smc && \
+    adduser -D -u 1000 -G smc smc
+
+# ─── PHP extensions (installed directly — system libs included) ──
+ADD https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
+RUN chmod +x /usr/local/bin/install-php-extensions \
+    && install-php-extensions pdo_pgsql bcmath pcntl redis
+
+# ─── OPcache + JIT (prod) ──────────────────────
+COPY --from=builder /usr/local/etc/php/conf.d/opcache.ini /usr/local/etc/php/conf.d/opcache.ini
+
+# ─── Aplicação ─────────────────────────────────
+COPY --from=builder /app /app
+
+# ─── PHP Security Config ────────────────────────
+COPY .docker/php/php-security.ini /usr/local/etc/php/conf.d/99-security.ini
+
+# ─── Caddyfile prod ────────────────────────────
+COPY .docker/caddy/Caddyfile /etc/caddy/Caddyfile
+
+# ─── Ownership ─────────────────────────────────
+# Note: files owned by smc but process runs as root so Caddy can bind to port 80.
+# Azure App Service always connects to container:80 (hardcoded) so privileged port is required.
+RUN chown -R smc:smc /app
+
+EXPOSE 80
+
+CMD ["php", "artisan", "octane:start", "--server=frankenphp", "--workers=2"]

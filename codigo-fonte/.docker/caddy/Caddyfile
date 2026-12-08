@@ -1,0 +1,68 @@
+# ─────────────────────────────────────────────
+# Caddyfile — FrankenPHP Prod
+# Octane worker mode + HTTPS + Security Headers (OWASP)
+#
+# Rate limiting: removido (requer módulo caddy-ratelimit não
+# incluído na imagem oficial). Use Laravel throttle middleware.
+# ─────────────────────────────────────────────
+
+{
+	{$CADDY_GLOBAL_OPTIONS}
+
+	admin {$CADDY_SERVER_ADMIN_HOST}:{$CADDY_SERVER_ADMIN_PORT}
+
+	frankenphp {
+		worker {
+			file "{$APP_PUBLIC_PATH}/frankenphp-worker.php"
+			{$CADDY_SERVER_WORKER_DIRECTIVE}
+		}
+	}
+}
+
+{$CADDY_EXTRA_CONFIG}
+
+http://:80 {
+	log {
+		level {$CADDY_SERVER_LOG_LEVEL}
+		format filter {
+			wrap {$CADDY_SERVER_LOGGER}
+			fields {
+				uri query {
+					replace authorization REDACTED
+				}
+			}
+		}
+	}
+
+	encode zstd br gzip
+
+	# ─── Security Headers (OWASP) ─────────────
+	header {
+		Strict-Transport-Security    "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options       "nosniff"
+		X-Frame-Options              "SAMEORIGIN"
+		Referrer-Policy              "strict-origin-when-cross-origin"
+		X-XSS-Protection             "1; mode=block"
+		Permissions-Policy           "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'"
+		-Server
+	}
+
+	# ─── Bloquear arquivos sensíveis ──────────
+	@blocked path /.env /.git/* /storage/* /vendor/* /composer.* /.docker/*
+	handle @blocked {
+		respond 403
+	}
+
+	route {
+		root * "{$APP_PUBLIC_PATH}"
+
+		{$CADDY_SERVER_EXTRA_DIRECTIVES}
+
+		php_server {
+			index frankenphp-worker.php
+			try_files {path} frankenphp-worker.php
+			resolve_root_symlink
+		}
+	}
+}

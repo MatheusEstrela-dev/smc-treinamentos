@@ -1,0 +1,274 @@
+services:
+
+  # ──────────────────────────────────────────
+  # HashiCorp Vault — prod (AppRole auth)
+  # Em prod não usar dev-mode: configurar Vault
+  # externo com AppRole + Transit engine.
+  # ──────────────────────────────────────────
+  vault-init:
+    image: hashicorp/vault:1.18
+    container_name: smc-vault-init-prod
+    env_file: ../.env
+    environment:
+      VAULT_ADDR: ${VAULT_ADDR}
+      VAULT_TOKEN: ${VAULT_TOKEN}
+      VAULT_SECRET_PATH: secret/smc/prod
+    volumes:
+      - ./scripts/vault-init.sh:/vault-init.sh:ro
+    entrypoint: ["sh", "/vault-init.sh"]
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  # ──────────────────────────────────────────
+  # Caddy / FrankenPHP — entry point HTTP/3
+  # ──────────────────────────────────────────
+  caddy:
+    build:
+      context: ..
+      dockerfile: .docker/backend/Dockerfile.prod
+      target: runner
+    container_name: smc-caddy-prod
+    env_file: ../.env
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      DB_CONNECTION: pgsql
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_DATABASE: ${DB_DATABASE}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_SSLMODE: ${DB_SSLMODE:-require}
+      REDIS_HOST: ${REDIS_HOST:-dragonfly}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      QUEUE_CONNECTION: redis
+      CACHE_STORE: redis
+      OCTANE_WORKERS: ${OCTANE_WORKERS:-8}
+      APP_DOMAIN: ${APP_DOMAIN}
+      VAULT_ADDR: ${VAULT_ADDR}
+      VAULT_TOKEN: ${VAULT_TOKEN}
+      VAULT_SECRET_PATH: secret/smc/prod
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"     # HTTP/3 (QUIC)
+    depends_on:
+      dragonfly:
+        condition: service_healthy
+      vault-init:
+        condition: service_completed_successfully
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/storage/framework/cache:uid=1000,gid=1000
+      - /app/storage/framework/sessions:uid=1000,gid=1000
+      - /app/storage/framework/views:uid=1000,gid=1000
+      - /app/bootstrap/cache:uid=1000,gid=1000
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Bun SSR (Inertia.js) — prod
+  # ──────────────────────────────────────────
+  bun-ssr:
+    build:
+      context: ..
+      dockerfile: .docker/frontend/Dockerfile.prod
+      target: runner
+    container_name: smc-frontend-prod
+    env_file: ../.env
+    environment:
+      NODE_ENV: production
+      SSR_PORT: 13714
+      VITE_REVERB_APP_KEY: ${VITE_REVERB_APP_KEY}
+      VITE_REVERB_HOST: ${APP_DOMAIN}
+      VITE_REVERB_PORT: "443"
+      VITE_REVERB_SCHEME: https
+    expose:
+      - "13714"
+    depends_on:
+      - caddy
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # PostgreSQL 17
+  # ──────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    container_name: smc-postgres-prod
+    environment:
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # DragonflyDB — prod
+  # ──────────────────────────────────────────
+  dragonfly:
+    image: ghcr.io/dragonflydb/dragonfly:latest
+    container_name: smc-dragonfly-prod
+    command: >
+      --maxmemory=4gb
+      --cache_mode=true
+      --proactor_threads=0
+      --snapshot_cron="0 * * * *"
+    volumes:
+      - dragonfly_data:/data
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-h", "localhost", "-p", "6379", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Python FastAPI — prod
+  # ──────────────────────────────────────────
+  smc-python-api:
+    build:
+      context: ..
+      dockerfile: services/python-api/Dockerfile
+    container_name: smc-python-api-prod
+    env_file: ../.env.prod
+    environment:
+      # DB_* vars injected from env_file; database.py uses URL.create() to escape special chars
+      DATABASE_URL: ""
+    depends_on:
+      dragonfly:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Laravel Queue Worker — prod
+  # ──────────────────────────────────────────
+  smc-queue-worker:
+    build:
+      context: ..
+      dockerfile: .docker/backend/Dockerfile.prod
+      target: runner
+    container_name: smc-queue-worker-prod
+    command: php artisan queue:work redis --queue=default --tries=3 --timeout=600
+    env_file: ../.env
+    environment:
+      APP_ENV: production
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_SSLMODE: ${DB_SSLMODE:-require}
+      REDIS_HOST: dragonfly
+      QUEUE_CONNECTION: redis
+      PYTHON_API_URL: http://smc-python-api:8000
+    depends_on:
+      dragonfly:
+        condition: service_healthy
+      smc-python-api:
+        condition: service_healthy
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Laravel Reverb — prod (sem porta exposta; Caddy proxy /app/*)
+  # ──────────────────────────────────────────
+  smc-reverb:
+    build:
+      context: ..
+      dockerfile: .docker/backend/Dockerfile.prod
+      target: runner
+    container_name: smc-reverb-prod
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    env_file: ../.env
+    environment:
+      APP_ENV: production
+      REDIS_HOST: dragonfly
+      BROADCAST_CONNECTION: reverb
+      REVERB_PORT: "8080"
+    expose:
+      - "8080"
+    depends_on:
+      - dragonfly
+    networks:
+      - smc-prod
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  dragonfly_data:
+
+networks:
+  smc-prod:
+    name: SMC_BRIDGE_NET_PROD
+    driver: bridge
+    # Sem exposição de portas internas ao host — apenas Caddy tem porta pública

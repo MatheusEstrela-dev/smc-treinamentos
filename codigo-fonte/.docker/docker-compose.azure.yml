@@ -1,0 +1,44 @@
+services:
+  backend:
+    image: ${ACR_REGISTRY:-seuregistro.azurecr.io}/backend:latest
+    command: ["/bin/sh", "-c", "php /app/artisan migrate --force && php /app/artisan db:seed --class=AdminInitSeeder --force && php /app/artisan octane:start --server=frankenphp --workers=2 --caddyfile=/etc/caddy/Caddyfile"]
+    ports:
+      - "80:80"
+    depends_on:
+      - dragonfly
+    restart: unless-stopped
+
+  bun-ssr:
+    image: ${ACR_REGISTRY:-seuregistro.azurecr.io}/frontend:latest
+    expose:
+      - "13714"
+    restart: unless-stopped
+
+  dragonfly:
+    image: ${ACR_REGISTRY:-seuregistro.azurecr.io}/dragonfly:latest
+    command: --maxmemory=512mb --cache_mode=true
+    expose:
+      - "6379"
+    restart: unless-stopped
+
+  smc-python-api:
+    image: ${ACR_REGISTRY:-seuregistro.azurecr.io}/python-api:latest
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  smc-queue-worker:
+    image: ${ACR_REGISTRY:-seuregistro.azurecr.io}/backend:latest
+    command: php /app/artisan queue:work --sleep=3 --tries=3 --timeout=600 --max-time=3600
+    depends_on:
+      - dragonfly
+    restart: unless-stopped
+
+  smc-reverb:
+    image: ${ACR_REGISTRY:-seuregistro.azurecr.io}/backend:latest
+    command: php artisan reverb:start --host=0.0.0.0 --port=8080
+    expose:
+      - "8080"
+    depends_on:
+      - dragonfly
+    restart: unless-stopped

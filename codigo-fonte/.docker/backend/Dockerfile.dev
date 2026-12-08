@@ -1,0 +1,68 @@
+# ─────────────────────────────────────────────
+# Backend — Dev
+# FrankenPHP 1 + PHP 8.5 + Octane worker mode
+#
+# Versão fixada por digest — toda a equipe usa
+# exatamente a mesma imagem.
+#
+# Para atualizar o digest:
+#   docker pull dunglas/frankenphp:1-php8.5-alpine
+#   docker image inspect dunglas/frankenphp:1-php8.5-alpine \
+#     --format '{{index .RepoDigests 0}}'
+# ─────────────────────────────────────────────
+
+FROM dunglas/frankenphp:1-php8.5-alpine@sha256:bce2ce370c730586458b897c1f195a891b04b0e2c9d80b03d291257ad6e8abe7
+
+LABEL stage="dev" \
+      php.version="8.5" \
+      maintainer="SMC Team"
+
+# ─── Bash (entrypoint usa herestring <<<) ──────
+RUN apk add --no-cache bash
+
+# ─── IPC: install-php-extensions ──────────────
+# Instala extensões de forma segura em Alpine, sem resíduos de build-base.
+ADD https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
+RUN chmod +x /usr/local/bin/install-php-extensions \
+    && install-php-extensions pdo_pgsql bcmath pcntl redis
+
+# ─── OPcache + JIT (tracing) — dev ────────────
+# validate_timestamps=1: recarrega arquivos alterados (dev)
+RUN { \
+    echo 'opcache.enable=1'; \
+    echo 'opcache.enable_cli=1'; \
+    echo 'opcache.jit=tracing'; \
+    echo 'opcache.jit_buffer_size=64M'; \
+    echo 'opcache.memory_consumption=256'; \
+    echo 'opcache.max_accelerated_files=50000'; \
+    echo 'opcache.validate_timestamps=1'; \
+    echo 'opcache.revalidate_freq=0'; \
+} >> /usr/local/etc/php/conf.d/opcache.ini
+
+# ─── Composer ──────────────────────────────────
+COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
+
+# ─── Security: usuário não-root (uid=1000) ─────
+# uid 1000 = matheus no host → volume mounts funcionam sem root
+RUN addgroup -g 1000 smc && \
+    adduser -D -u 1000 -G smc smc
+
+# ─── PHP Security Config ────────────────────────
+COPY .docker/php/php-security.ini /usr/local/etc/php/conf.d/99-security.ini
+
+# ─── Caddyfile dev ─────────────────────────────
+COPY .docker/caddy/Caddyfile.dev /etc/caddy/Caddyfile.dev
+
+WORKDIR /app
+
+# Código montado via volume — sem COPY de código aqui
+
+COPY .docker/scripts/entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
+
+# Porta 80: FrankenPHP/Caddy
+EXPOSE 80
+
+USER smc
+
+ENTRYPOINT ["/entrypoint.sh"]

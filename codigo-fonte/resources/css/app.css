@@ -1,0 +1,92 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../**/*.blade.php';
+@source '../**/*.js';
+
+@theme {
+    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+
+    /* SMC brand palette — identical in both themes */
+    --color-brand:         #A84014;
+    --color-brand-hover:   #8F3410;
+    --color-brand-muted:   rgba(168, 64, 20, 0.10);
+    --color-teal:          #357574;
+    --color-teal-muted:    rgba(53, 117, 116, 0.18);
+
+    /* Shell surfaces — LIGHT mode defaults */
+    --color-surface-base:  #FDFAF7;
+    --color-surface-mid:   #F5F1EC;
+    --color-surface-top:   #FFFFFF;
+    --color-shell-border:  rgba(194, 79, 22, 0.12);
+
+    /* Text — LIGHT mode defaults */
+    --color-text-primary:  #1A0D06;
+    --color-text-muted:    #8A6E5C;
+}
+
+/* ── Dark mode token overrides ──────────────────────────────────────────────── */
+/* Applied when <html class="dark"> — managed by useTheme hook                   */
+
+.dark {
+    --color-surface-base:  #141414;
+    --color-surface-mid:   #1C1C1C;
+    --color-surface-top:   #181818;
+    --color-shell-border:  rgba(255, 255, 255, 0.06);
+    --color-text-primary:  #F0EDE8;
+    --color-text-muted:    #706C68;
+}
+
+/* ── Sidebar icon interactions ─────────────────────────────────────────────── */
+
+@keyframes smc-icon-pop {
+    0%   { transform: scale(1); }
+    30%  { transform: scale(0.78); }
+    65%  { transform: scale(1.12); }
+    100% { transform: scale(1); }
+}
+
+@keyframes smc-icon-glow-pulse {
+    0%, 100% { box-shadow: 0 0 8px rgba(206,123,89,0.28), 0 0 3px rgba(194,79,22,0.18); }
+    50%       { box-shadow: 0 0 16px rgba(206,123,89,0.42), 0 0 6px rgba(194,79,22,0.30); }
+}
+
+/* pill wrapping each icon */
+.smc-icon-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    flex-shrink: 0;
+    transition: background 0.20s ease, box-shadow 0.20s ease, transform 0.16s ease;
+}
+
+/* hover — warm fill lifts up */
+.smc-nav-item:hover .smc-icon-pill {
+    background: rgba(194, 79, 22, 0.16);
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(194, 79, 22, 0.18);
+}
+
+/* press — bounce pop on the pill */
+.smc-nav-item:active .smc-icon-pill {
+    animation: smc-icon-pop 0.26s cubic-bezier(.22,1,.36,1);
+}
+
+/* active page — persistent glow pulse */
+.smc-nav-item.smc-active .smc-icon-pill {
+    background: rgba(194, 79, 22, 0.22);
+    animation: smc-icon-glow-pulse 2.8s ease-in-out infinite;
+}
+
+/* icon SVG glow on hover/active */
+.smc-nav-item:hover .smc-icon-pill svg {
+    filter: drop-shadow(0 0 4px rgba(206,123,89,0.40));
+}
+.smc-nav-item.smc-active .smc-icon-pill svg {
+    filter: drop-shadow(0 0 6px rgba(206,123,89,0.55));
+}

@@ -1,0 +1,178 @@
+# Workflow original de CI/CD (GitHub Actions → Azure Container Registry → Azure App Service multi-contêiner).
+# Nesta cópia pública ele fica só como referência, fora de .github/workflows, para não rodar.
+# Para usar: copie para .github/workflows/ e configure os secrets ACR_USERNAME, ACR_PASSWORD e o login OIDC do Azure.
+
+# ──────────────────────────────────────────────────────────────────────────────
+# CI/CD — SMC Plataforma de Treinamentos
+#
+# Fluxo:
+#   push para main  →  build das 3 imagens Docker em paralelo
+#                   →  push para Azure Container Registry (ACR)
+#                   →  atualiza docker-compose no Azure App Service
+#                   →  restart
+#
+# Secrets necessários no GitHub (Settings → Secrets and variables → Actions):
+#
+#   ACR_USERNAME   → Portal Azure → Container registries → seu registro
+#                    → Settings → Access keys → Username
+#   ACR_PASSWORD   → mesmo local → password (qualquer uma das duas)
+#
+#   (Ativar "Admin user" primeiro nas Access keys do ACR)
+#
+# Secrets OIDC já configurados via Azure Portal (não alterar):
+#   AZUREAPPSERVICE_CLIENTID_*
+#   AZUREAPPSERVICE_TENANTID_*
+#   AZUREAPPSERVICE_SUBSCRIPTIONID_*
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: Deploy para Azure
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:   # permite disparo manual pelo GitHub UI
+
+env:
+  ACR:            seuregistro.azurecr.io   # troque pelo seu Azure Container Registry
+  RESOURCE_GROUP: rg-smc
+  APP_NAME:       smc-treinamentos-app
+  BUILD_TAG:      ${{ github.run_number }}   # tag numérica única por build (re-pull garantido + rastreabilidade)
+
+jobs:
+  # ── 1. Build das imagens em paralelo ────────────────────────────────────────
+
+  build-backend:
+    name: 🐘 Backend (FrankenPHP)
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ACR }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push backend
+        uses: docker/build-push-action@v6
+        with:
+          context:    codigo-fonte
+          file:       codigo-fonte/.docker/backend/Dockerfile.prod
+          push:       true
+          tags:       ${{ env.ACR }}/backend:latest,${{ env.ACR }}/backend:${{ env.BUILD_TAG }}
+          cache-from: type=registry,ref=${{ env.ACR }}/backend:buildcache
+          cache-to:   type=registry,ref=${{ env.ACR }}/backend:buildcache,mode=max
+
+  build-frontend:
+    name: ⚛️  Frontend (Bun SSR)
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ACR }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push frontend
+        uses: docker/build-push-action@v6
+        with:
+          context:    codigo-fonte
+          file:       codigo-fonte/.docker/frontend/Dockerfile.prod
+          push:       true
+          tags:       ${{ env.ACR }}/frontend:latest,${{ env.ACR }}/frontend:${{ env.BUILD_TAG }}
+          cache-from: type=registry,ref=${{ env.ACR }}/frontend:buildcache
+          cache-to:   type=registry,ref=${{ env.ACR }}/frontend:buildcache,mode=max
+
+  build-python:
+    name: 🐍 Python API (FastAPI)
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ACR }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build & push python-api
+        uses: docker/build-push-action@v6
+        with:
+          context:    codigo-fonte/services/python-api
+          file:       codigo-fonte/services/python-api/Dockerfile
+          push:       true
+          tags:       ${{ env.ACR }}/python-api:latest,${{ env.ACR }}/python-api:${{ env.BUILD_TAG }}
+          cache-from: type=registry,ref=${{ env.ACR }}/python-api:buildcache
+          cache-to:   type=registry,ref=${{ env.ACR }}/python-api:buildcache,mode=max
+
+  # ── 2. Deploy — atualiza compose e reinicia ──────────────────────────────────
+
+  deploy:
+    name: 🚀 Deploy Azure App Service
+    runs-on: ubuntu-latest
+    needs: [build-backend, build-frontend, build-python]
+    # environment: production removido — o sub do token OIDC muda para
+    # "environment:production" que não tem credencial federada configurada.
+    # A credencial federada aceita ref:refs/heads/main (push direto no main).
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id:       ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Atualiza docker-compose no App Service
+        run: |
+          az webapp config container set \
+            --name "${{ env.APP_NAME }}" \
+            --resource-group "${{ env.RESOURCE_GROUP }}" \
+            --multicontainer-config-type compose \
+            --multicontainer-config-file codigo-fonte/.docker/docker-compose.azure.yml
+
+      - name: Restart App Service
+        run: |
+          az webapp restart \
+            --name "${{ env.APP_NAME }}" \
+            --resource-group "${{ env.RESOURCE_GROUP }}"
+
+      - name: Aguarda app responder (health check)
+        run: |
+          echo "Aguardando /up..."
+          for i in $(seq 1 20); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+              https://${{ env.APP_NAME }}.azurewebsites.net/up || echo "000")
+            echo "[$i] /up → $STATUS"
+            [ "$STATUS" = "200" ] && exit 0
+            sleep 15
+          done
+          echo "❌ App não respondeu após 5 minutos"
+          exit 1

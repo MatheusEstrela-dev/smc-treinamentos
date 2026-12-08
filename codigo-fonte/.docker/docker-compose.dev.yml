@@ -1,0 +1,283 @@
+services:
+
+  # ──────────────────────────────────────────
+  # HashiCorp Vault — Gestão de Segredos
+  # Dev mode: unsealed, in-memory, root token fixo
+  # UI disponível em http://localhost:8200/ui
+  # ──────────────────────────────────────────
+  vault:
+    image: hashicorp/vault:1.18
+    container_name: smc-vault-dev
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_TOKEN:-smc-dev-token}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+      VAULT_LOG_LEVEL: warn
+    # ports:
+    #   - "8200:8200"
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://localhost:8200"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - smc-dev
+    # IPC_LOCK previne que secrets sejam escritos no swap do host
+    cap_add:
+      - IPC_LOCK
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Vault Init — Seed inicial de secrets (executa uma vez e sai)
+  # ──────────────────────────────────────────
+  vault-init:
+    image: hashicorp/vault:1.18
+    container_name: smc-vault-init
+    env_file: ../.env
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_TOKEN:-smc-dev-token}
+    volumes:
+      - ./scripts/vault-init.sh:/vault-init.sh:ro
+    entrypoint: ["sh", "/vault-init.sh"]
+    depends_on:
+      vault:
+        condition: service_healthy
+    networks:
+      - smc-dev
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  # ──────────────────────────────────────────
+  # Laravel (PHP 8.5 + FrankenPHP + Octane) — dev
+  # ──────────────────────────────────────────
+  laravel:
+    build:
+      context: ..
+      dockerfile: .docker/backend/Dockerfile.dev
+    container_name: smc-laravel-dev
+    env_file: ../.env
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      # DB_HOST, DB_CONNECTION e Vault removidos daqui para forçar a leitura do seu .env
+      REDIS_HOST: ${REDIS_HOST:-dragonfly}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      QUEUE_CONNECTION: redis
+      CACHE_STORE: redis
+      VITE_API_URL: http://localhost
+    volumes:
+      - ..:/app
+    ports:
+      - "80:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dragonfly:
+        condition: service_healthy
+      vault-init:
+        condition: service_completed_successfully
+    networks:
+      - smc-dev
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Bun SSR (Inertia.js) — dev
+  # ──────────────────────────────────────────
+  bun-ssr:
+    build:
+      context: ..
+      dockerfile: .docker/frontend/Dockerfile.dev
+    container_name: smc-frontend-dev
+    env_file: ../.env
+    environment:
+      NODE_ENV: development
+      VITE_API_URL: http://localhost
+      SSR_PORT: 13714
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "300"
+      VITE_REVERB_APP_KEY: ${VITE_REVERB_APP_KEY:-smc-key}
+      VITE_REVERB_HOST: ${VITE_REVERB_HOST:-localhost}
+      VITE_REVERB_PORT: ${VITE_REVERB_PORT:-8080}
+      VITE_REVERB_SCHEME: ${VITE_REVERB_SCHEME:-http}
+    volumes:
+      - ..:/app
+    ports:
+      - "13714:13714"
+      - "5173:5173"
+    depends_on:
+      - laravel
+    networks:
+      - smc-dev
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # PostgreSQL 17
+  # ──────────────────────────────────────────
+  postgres:
+    image: postgres:17-alpine
+    container_name: smc-postgres-dev
+    environment:
+      POSTGRES_DB: ${DB_DATABASE}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - smc-dev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # DragonflyDB (drop-in Redis, multi-threaded)
+  # ──────────────────────────────────────────
+  dragonfly:
+    image: ghcr.io/dragonflydb/dragonfly:latest
+    container_name: smc-dragonfly-dev
+    command: >
+      --maxmemory=2gb
+      --cache_mode=true
+      --proactor_threads=4
+      --snapshot_cron="*/15 * * * *"
+    volumes:
+      - dragonfly_data:/data
+    # ports:
+    #   - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-h", "localhost", "-p", "6379", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - smc-dev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Python FastAPI — Motor de processamento CSV
+  # Dockerfile fora de .docker/ (linguagem separada — exceção intencional)
+  # ──────────────────────────────────────────
+  smc-python-api:
+    build:
+      context: ..
+      dockerfile: services/python-api/Dockerfile
+    container_name: smc-python-api-dev
+    env_file: ../.env
+    depends_on:
+      dragonfly:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - smc-dev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Laravel Queue Worker — processa CSV jobs
+  # ──────────────────────────────────────────
+  smc-queue-worker:
+    build:
+      context: ..
+      dockerfile: .docker/backend/Dockerfile.dev
+    container_name: smc-queue-worker-dev
+    entrypoint: ["php", "artisan", "queue:work", "redis", "--queue=default", "--tries=3", "--timeout=600"]
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'artisan queue:work' > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    env_file: ../.env
+    environment:
+      APP_ENV: local
+      # DB_* vêm do env_file (../.env)
+      REDIS_HOST: dragonfly
+      QUEUE_CONNECTION: redis
+      PYTHON_API_URL: http://smc-python-api:8000
+    volumes:
+      - ..:/app
+    depends_on:
+      dragonfly:
+        condition: service_healthy
+      smc-python-api:
+        condition: service_healthy
+    networks:
+      - smc-dev
+    restart: unless-stopped
+
+  # ──────────────────────────────────────────
+  # Laravel Reverb — WebSocket server
+  # ──────────────────────────────────────────
+  smc-reverb:
+    build:
+      context: ..
+      dockerfile: .docker/backend/Dockerfile.dev
+    container_name: smc-reverb-dev
+    entrypoint: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'artisan reverb:start' > /dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    env_file: ../.env
+    environment:
+      APP_ENV: local
+      REDIS_HOST: dragonfly
+      BROADCAST_CONNECTION: reverb
+      REVERB_PORT: "8080"
+    volumes:
+      - ..:/app
+    ports:
+      - "8080:8080"
+    depends_on:
+      - dragonfly
+    networks:
+      - smc-dev
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  dragonfly_data:
+
+networks:
+  smc-dev:
+    name: SMC_BRIDGE_NET
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+      com.docker.network.bridge.enable_ip_masquerade: "true"

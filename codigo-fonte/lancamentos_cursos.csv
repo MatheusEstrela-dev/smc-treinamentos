@@ -1,0 +1,36 @@
+nome_curso;tipo;carga_horaria;instituicao;categoria;subcategoria
+Comunicação Assertiva no Ambiente Corporativo;CURSO;8;SENAC;Interpessoal e Comunicação;Comunicação assertiva
+Técnicas de Negociação e Persuasão;CURSO;16;FGV;Interpessoal e Comunicação;Negociação e persuasão
+Feedback e Gestão de Conflitos;CURSO;8;SENAI;Interpessoal e Comunicação;Feedback e resolução de conflitos
+Inteligência Emocional no Trabalho;CURSO;12;PUC Minas;Interpessoal e Comunicação;Inteligência emocional e empatia
+Trabalho em Equipe e Colaboração;CURSO;8;SENAC;Interpessoal e Comunicação;Trabalho em equipe e liderança
+Ética e Compliance no Setor Educacional;CURSO;4;PUC Minas;Comportamental;Ética profissional e compliance
+Prevenção ao Assédio Moral e Sexual;CURSO;4;LNT RH;Comportamental;Cultura organizacional e valores
+Diversidade e Inclusão nas Organizações;CURSO;8;SENAC;Comportamental;Diversidade e inclusão
+Postura Profissional e Imagem Pessoal;CURSO;4;SENAI;Comportamental;Cultura organizacional e valores
+Gestão do Tempo e Produtividade;CURSO;8;SENAI;Pessoal e Profissional;Produtividade e gestão do tempo
+Metodologias Ágeis: Scrum e Kanban;CURSO;16;FGV Online;Pessoal e Profissional;Metodologias ágeis e inovação
+Desenvolvimento de Carreira e Autoconhecimento;CURSO;4;SMC Treinamentos;Pessoal e Profissional;Desenvolvimento pessoal e carreira
+Criatividade e Inovação Corporativa;CURSO;8;SEBRAE;Pessoal e Profissional;Empreendedorismo e inovação
+Excel Avançado para Gestão;CURSO;20;SENAI;Tecnologia da Informação e Comunicação;Microsoft Office e ferramentas de produtividade
+Segurança da Informação e LGPD;CURSO;8;PUC Minas;Tecnologia da Informação e Comunicação;Segurança da informação e LGPD
+Introdução à Análise de Dados;CURSO;16;Coursera;Tecnologia da Informação e Comunicação;Análise de dados e Business Intelligence
+Power BI para Gestores;CURSO;12;SENAC;Tecnologia da Informação e Comunicação;Análise de dados e Business Intelligence
+Noções de Infraestrutura de TI;CURSO;8;SENAI;Tecnologia da Informação e Comunicação;Redes e infraestrutura de TI
+Gestão de Projetos: Fundamentos PMBok;CURSO;20;FGV;Gestão e Negócios;Gestão de projetos e processos
+Planejamento Estratégico Organizacional;CURSO;16;PUC Minas;Gestão e Negócios;Planejamento estratégico
+Gestão Financeira para Não Financeiros;CURSO;12;SENAC;Gestão e Negócios;Finanças e controladoria
+Manutenção Preventiva e Corretiva;CURSO;16;SENAI;Engenharia e Produção;Manutenção industrial e predial
+Qualidade Total e ISO 9001;CURSO;8;SENAI;Engenharia e Produção;Gestão da qualidade e ISO
+Sustentabilidade nas Operações;CURSO;8;SMC Treinamentos;Engenharia e Produção;Sustentabilidade e meio ambiente
+Liderança Situacional;CURSO;16;FGV;Liderança e Gestão;Estilos de liderança e tomada de decisão
+Gestão de Equipes de Alta Performance;CURSO;20;PUC Minas;Liderança e Gestão;Gestão de equipes e desenvolvimento de pessoas
+Coaching para Líderes;MENTORIA;12;ICF Brasil;Liderança e Gestão;Coaching e mentoria
+NR 35 - Trabalho em Altura;TREINAMENTO;8;SENAI;Saúde e Segurança;Normas regulamentadoras (NRs)
+Primeiros Socorros no Ambiente de Trabalho;TREINAMENTO;8;SESI;Saúde e Segurança;Primeiros socorros e emergências
+CIPA - Prevenção de Acidentes;TREINAMENTO;20;SESI;Saúde e Segurança;CIPA e brigada de incêndio
+NR 10 - Segurança em Instalações Elétricas;TREINAMENTO;40;SENAI;Saúde e Segurança;Normas regulamentadoras (NRs)
+Saúde Mental e Qualidade de Vida no Trabalho;CURSO;4;SESI;Saúde e Segurança;Saúde mental e bem-estar no trabalho
+Técnicas de Vendas Consultivas;CURSO;16;SENAC;Vendas e Negociação;Técnicas de vendas e persuasão
+Atendimento ao Cliente de Excelência;CURSO;8;SENAC;Vendas e Negociação;Atendimento ao cliente e CRM
+Marketing Digital Aplicado;CURSO;12;SEBRAE;Vendas e Negociação;Marketing digital e e-commerce
