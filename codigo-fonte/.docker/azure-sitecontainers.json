@@ -1,0 +1,71 @@
+[
+  {
+    "name": "backend",
+    "properties": {
+      "image": "seuregistro.azurecr.io/backend:latest",
+      "isMain": true,
+      "targetPort": "80",
+      "authType": "SystemIdentity",
+      "startUpCommand": "sh /app/.docker/scripts/azure-start.sh",
+      "inheritAppSettingsAndConnectionStrings": true,
+      "volumeMounts": [
+        { "volumeSubPath": "/smc-csv", "containerMountPath": "/app/storage/app/private", "readOnly": false }
+      ]
+    }
+  },
+  {
+    "name": "bun-ssr",
+    "properties": {
+      "image": "seuregistro.azurecr.io/frontend:latest",
+      "isMain": false,
+      "targetPort": "13714",
+      "authType": "SystemIdentity",
+      "inheritAppSettingsAndConnectionStrings": false
+    }
+  },
+  {
+    "name": "dragonfly",
+    "properties": {
+      "image": "seuregistro.azurecr.io/dragonfly:latest",
+      "isMain": false,
+      "targetPort": "6379",
+      "authType": "SystemIdentity",
+      "startUpCommand": "dragonfly --logtostderr --maxmemory=256mb --cache_mode=true --proactor_threads=1 --force_epoll",
+      "inheritAppSettingsAndConnectionStrings": false
+    }
+  },
+  {
+    "name": "python-api",
+    "properties": {
+      "image": "seuregistro.azurecr.io/python-api:latest",
+      "isMain": false,
+      "targetPort": "8000",
+      "authType": "SystemIdentity",
+      "inheritAppSettingsAndConnectionStrings": true
+    }
+  },
+  {
+    "name": "reverb",
+    "properties": {
+      "image": "seuregistro.azurecr.io/backend:latest",
+      "isMain": false,
+      "targetPort": "8080",
+      "authType": "SystemIdentity",
+      "startUpCommand": "php artisan reverb:start --host=0.0.0.0 --port=8080",
+      "inheritAppSettingsAndConnectionStrings": true
+    }
+  },
+  {
+    "name": "queue-worker",
+    "properties": {
+      "image": "seuregistro.azurecr.io/backend:latest",
+      "isMain": false,
+      "authType": "SystemIdentity",
+      "startUpCommand": "php artisan queue:work --sleep=3 --tries=3 --timeout=600 --max-time=3600",
+      "inheritAppSettingsAndConnectionStrings": true,
+      "volumeMounts": [
+        { "volumeSubPath": "/smc-csv", "containerMountPath": "/app/storage/app/private", "readOnly": false }
+      ]
+    }
+  }
+]

@@ -3,19 +3,22 @@
 namespace Database\Seeders;
 
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Faker\Factory as Faker;
 
+/**
+ * Gera 150 lançamentos de exemplo, sorteados entre os usuários e subcategorias já cadastrados.
+ * Usa só PHP e Laravel (sem Faker), para também rodar na imagem de produção, que é instalada
+ * com composer --no-dev.
+ */
 class LancamentosSeeder extends Seeder
 {
     public function run(): void
     {
         DB::table('lancamentos')->delete(); // Limpa sujeiras
 
-        $faker = Faker::create('pt_BR');
-
-        $usuarios = DB::table('users')->select('id', 'cod_pessoa')->get()->toArray();
-        $subcategoriasIds = DB::table('subcategorias')->pluck('id')->toArray();
+        $usuarios = DB::table('users')->select('id', 'cod_pessoa')->get()->all();
+        $subcategoriasIds = DB::table('subcategorias')->pluck('id')->all();
 
         if (empty($usuarios) || empty($subcategoriasIds)) {
             $this->command->warn('Atenção: Você precisa ter Usuários e Subcategorias cadastrados!');
@@ -24,33 +27,45 @@ class LancamentosSeeder extends Seeder
 
         $tipos = ['CURSO', 'MENTORIA', 'TREINAMENTO'];
         $statusList = ['PENDENTE', 'AUTORIZADO', 'CANCELADO'];
+        $cargas = [2, 4.5, 8, 12.5, 20, 40];
+        $observacoes = [
+            'Curso concluído com aproveitamento.',
+            'Participação registrada pelo gestor da unidade.',
+            'Treinamento realizado em formato remoto.',
+            'Certificado enviado pelo próprio funcionário.',
+            'Turma presencial no campus Coração Eucarístico.',
+            'Carga horária conferida com a lista de presença.',
+        ];
+
+        $agora = now();
+        $umAnoAtras = $agora->copy()->subYear()->getTimestamp();
 
         $lancamentos = [];
 
         for ($i = 0; $i < 150; $i++) {
-            $dataRealizacao = $faker->dateTimeBetween('-1 year', 'now');
-            $usuarioSorteado = $faker->randomElement($usuarios);
-            $status = $faker->randomElement($statusList);
-
-            $urlCertificado = $status === 'AUTORIZADO' ? $faker->url() : null;
+            $usuario = Arr::random($usuarios);
+            $status = Arr::random($statusList);
+            $dataRealizacao = $agora->copy()->setTimestamp(random_int($umAnoAtras, $agora->getTimestamp()));
 
             $lancamentos[] = [
-                'usuario_id'      => $usuarioSorteado->id,
-                'cod_pessoa'      => $usuarioSorteado->cod_pessoa,
-                'id_subcategoria' => $faker->randomElement($subcategoriasIds),
-                'carga_horaria'   => $faker->randomElement([2, 4.5, 8, 12.5, 20, 40]),
-                'tipo'            => $faker->randomElement($tipos),
+                'usuario_id'      => $usuario->id,
+                'cod_pessoa'      => $usuario->cod_pessoa,
+                'id_subcategoria' => Arr::random($subcategoriasIds),
+                'carga_horaria'   => Arr::random($cargas),
+                'tipo'            => Arr::random($tipos),
                 'status'          => $status,
                 'data_realizacao' => $dataRealizacao->format('Y-m-d H:i:s'),
-                'url_certificado' => $urlCertificado,
-                'observacao'      => $faker->optional(0.3)->sentence(),
-                'created_at'      => now(),
-                'updated_at'      => now(),
+                'url_certificado' => $status === 'AUTORIZADO'
+                    ? 'https://certificados.example.com/' . bin2hex(random_bytes(6))
+                    : null,
+                'observacao'      => random_int(1, 10) <= 3 ? Arr::random($observacoes) : null,
+                'created_at'      => $agora,
+                'updated_at'      => $agora,
             ];
         }
 
         DB::table('lancamentos')->insert($lancamentos);
 
-        $this->command->info('🚀 Migration nova aplicada e 150 Lançamentos gerados perfeitamente!');
+        $this->command->info('150 lançamentos de exemplo gerados.');
     }
 }

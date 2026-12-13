@@ -55,6 +55,10 @@ http://:80 {
 	}
 
 	route {
+		# WebSockets do Laravel Reverb (contêiner smc-reverb)
+		@reverb path /app/* /apps/*
+		reverse_proxy @reverb {$REVERB_UPSTREAM:smc-reverb:8080}
+
 		root * "{$APP_PUBLIC_PATH}"
 
 		{$CADDY_SERVER_EXTRA_DIRECTIVES}
