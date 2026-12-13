@@ -1,9 +1,9 @@
 #!/bin/sh
 # ─────────────────────────────────────────────
-# Boot do backend no Azure App Service (sidecar containers)
+# Boot do backend na Azure (Container Apps ou App Service com sidecars)
 # 1. Aplica as migrations (tenta de novo enquanto o banco não responde)
 # 2. Roda o seed de demonstração só quando o banco ainda não tem usuários
-# 3. Sobe o Octane (FrankenPHP) na porta 80, que o App Service expõe
+# 3. Sobe o Octane (FrankenPHP) na porta 80, que a plataforma expõe
 # ─────────────────────────────────────────────
 set -u
 

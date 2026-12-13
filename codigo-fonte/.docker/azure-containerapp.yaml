@@ -1,0 +1,170 @@
+# Azure Container Apps (plano Consumption) para a demonstração pública do portfólio.
+# Uma réplica com todos os serviços conversando por localhost, inclusive o PostgreSQL,
+# que é efêmero: quando o app escala a zero, o banco some e o próximo boot refaz o seed.
+#
+# Modelo sem segredos: os marcadores entre sublinhados duplos são preenchidos na hora
+# do deploy (ambiente, identidade com AcrPull, registry, host público e os segredos).
+#   az containerapp create -g <grupo> -n <app> --yaml <arquivo renderizado>
+#
+# CPU e memória somam 1.0 vCPU / 2.0 GiB, uma das combinações aceitas pelo Consumption.
+location: __LOCATION__
+identity:
+  type: UserAssigned
+  userAssignedIdentities:
+    __UAI_ID__: {}
+properties:
+  managedEnvironmentId: __ENV_ID__
+  configuration:
+    activeRevisionsMode: Single
+    ingress:
+      external: true
+      targetPort: 80
+      transport: auto
+      allowInsecure: false
+    registries:
+      - server: __ACR__
+        identity: __UAI_ID__
+    secrets:
+      - name: app-key
+        value: __APP_KEY__
+      - name: db-password
+        value: __DB_PASSWORD__
+      - name: jwt-secret
+        value: __JWT_SECRET__
+      - name: reverb-secret
+        value: __REVERB_APP_SECRET__
+      - name: admin-password
+        value: __ADMIN_PASSWORD__
+      - name: seed-password
+        value: __SEED_DEFAULT_PASSWORD__
+  template:
+    scale:
+      minReplicas: 0
+      maxReplicas: 1
+      rules:
+        - name: http
+          http:
+            metadata:
+              concurrentRequests: "50"
+    volumes:
+      - name: csv
+        storageType: EmptyDir
+    containers:
+      # Principal: Caddy/FrankenPHP + Octane na porta 80 (recebe o tráfego do ingress).
+      - name: backend
+        image: __ACR__/backend:__TAG__
+        command: ["sh", "/app/.docker/scripts/azure-start.sh"]
+        resources: { cpu: 0.45, memory: 0.8Gi }
+        env: &laravel_env
+          - { name: APP_NAME, value: "SMC Treinamentos" }
+          - { name: APP_ENV, value: production }
+          - { name: APP_DEBUG, value: "false" }
+          - { name: APP_KEY, secretRef: app-key }
+          - { name: APP_URL, value: "https://__FQDN__" }
+          - { name: APP_DOMAIN, value: "__FQDN__" }
+          - { name: APP_LOCALE, value: pt_BR }
+          - { name: APP_FAKER_LOCALE, value: pt_BR }
+          - { name: LOG_CHANNEL, value: stderr }
+          - { name: LOG_LEVEL, value: info }
+          - { name: DB_CONNECTION, value: pgsql }
+          - { name: DB_HOST, value: 127.0.0.1 }
+          - { name: DB_PORT, value: "5432" }
+          - { name: DB_DATABASE, value: smc }
+          - { name: DB_USERNAME, value: smc }
+          - { name: DB_PASSWORD, secretRef: db-password }
+          - { name: DB_SSLMODE, value: disable }
+          - { name: REDIS_CLIENT, value: phpredis }
+          - { name: REDIS_HOST, value: 127.0.0.1 }
+          - { name: REDIS_PORT, value: "6379" }
+          - { name: CACHE_STORE, value: redis }
+          - { name: QUEUE_CONNECTION, value: redis }
+          - { name: SESSION_DRIVER, value: database }
+          - { name: SESSION_SECURE_COOKIE, value: "true" }
+          - { name: BROADCAST_CONNECTION, value: reverb }
+          - { name: REVERB_APP_ID, value: smc }
+          - { name: REVERB_APP_KEY, value: "__REVERB_APP_KEY__" }
+          - { name: REVERB_APP_SECRET, secretRef: reverb-secret }
+          - { name: REVERB_HOST, value: 127.0.0.1 }
+          - { name: REVERB_PORT, value: "8080" }
+          - { name: REVERB_SCHEME, value: http }
+          - { name: REVERB_UPSTREAM, value: "127.0.0.1:8080" }
+          - { name: PYTHON_API_URL, value: "http://127.0.0.1:8000" }
+          - { name: INERTIA_SSR_URL, value: "http://127.0.0.1:13714" }
+          - { name: INERTIA_SSR_ENSURE_BUNDLE_EXISTS, value: "false" }
+          - { name: OCTANE_SERVER, value: frankenphp }
+          - { name: OCTANE_WORKERS, value: "1" }
+          - { name: JWT_SECRET, secretRef: jwt-secret }
+          - { name: TELESCOPE_ENABLED, value: "false" }
+          - { name: DEBUGBAR_ENABLED, value: "false" }
+          - { name: FILESYSTEM_DISK, value: local }
+          - { name: ADMIN_EMAIL, value: admin@smc.local }
+          - { name: ADMIN_PASSWORD, secretRef: admin-password }
+          - { name: FUNCIONARIOS_CSV, value: funcionarios_exemplo.csv }
+          - { name: SEED_EMAIL_DOMAIN, value: smc.local }
+          - { name: SEED_DEFAULT_PASSWORD, secretRef: seed-password }
+        volumeMounts:
+          - { volumeName: csv, mountPath: /app/storage/app/private }
+        probes:
+          - type: Startup
+            httpGet: { path: /up, port: 80 }
+            initialDelaySeconds: 5
+            periodSeconds: 3
+            failureThreshold: 60
+          - type: Readiness
+            httpGet: { path: /up, port: 80 }
+            periodSeconds: 10
+          - type: Liveness
+            httpGet: { path: /up, port: 80 }
+            periodSeconds: 30
+            failureThreshold: 3
+
+      # PostgreSQL efêmero, só em localhost. fsync desligado: os dados são descartáveis.
+      - name: postgres
+        image: __ACR__/postgres:17-alpine
+        args: ["-c", "listen_addresses=127.0.0.1", "-c", "shared_buffers=32MB", "-c", "max_connections=30",
+               "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+        resources: { cpu: 0.15, memory: 0.3Gi }
+        env:
+          - { name: POSTGRES_DB, value: smc }
+          - { name: POSTGRES_USER, value: smc }
+          - { name: POSTGRES_PASSWORD, secretRef: db-password }
+
+      # Cache, fila e blacklist de tokens JWT (protocolo Redis; no projeto original é o DragonflyDB).
+      - name: redis
+        image: __ACR__/redis:7-alpine
+        args: ["redis-server", "--bind", "127.0.0.1", "--maxmemory", "48mb", "--maxmemory-policy", "volatile-lru",
+               "--save", "", "--appendonly", "no"]
+        resources: { cpu: 0.05, memory: 0.1Gi }
+
+      # SSR do Inertia (Bun).
+      - name: bun-ssr
+        image: __ACR__/frontend:__TAG__
+        resources: { cpu: 0.1, memory: 0.2Gi }
+
+      # Processamento dos CSVs (FastAPI).
+      - name: python-api
+        image: __ACR__/python-api:latest
+        resources: { cpu: 0.15, memory: 0.3Gi }
+        env:
+          - { name: DB_HOST, value: 127.0.0.1 }
+          - { name: DB_PORT, value: "5432" }
+          - { name: DB_DATABASE, value: smc }
+          - { name: DB_USERNAME, value: smc }
+          - { name: DB_PASSWORD, secretRef: db-password }
+          - { name: DB_SSLMODE, value: disable }
+
+      # WebSockets (progresso da importação). O Caddy do backend faz proxy de /app e /apps.
+      - name: reverb
+        image: __ACR__/backend:__TAG__
+        command: ["php", "artisan", "reverb:start", "--host=127.0.0.1", "--port=8080"]
+        resources: { cpu: 0.05, memory: 0.15Gi }
+        env: *laravel_env
+
+      # Worker da fila (jobs de importação de CSV).
+      - name: queue-worker
+        image: __ACR__/backend:__TAG__
+        command: ["php", "artisan", "queue:work", "--sleep=3", "--tries=3", "--timeout=600", "--max-time=3600"]
+        resources: { cpu: 0.05, memory: 0.15Gi }
+        env: *laravel_env
+        volumeMounts:
+          - { volumeName: csv, mountPath: /app/storage/app/private }
